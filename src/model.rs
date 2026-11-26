@@ -11,6 +11,7 @@ pub enum Provider {
     OpenCode,
     Copilot,
     Grok,
+    Kilo,
 }
 
 impl Provider {
@@ -23,6 +24,7 @@ impl Provider {
             Self::OpenCode => "OpenCode",
             Self::Copilot => "Copilot",
             Self::Grok => "Grok",
+            Self::Kilo => "Kilo",
         }
     }
 }

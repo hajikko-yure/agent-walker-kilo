@@ -83,6 +83,8 @@ pub struct Config {
     pub grok_dir: Option<PathBuf>,
     pub copilot_dir: Option<PathBuf>,
     pub opencode_dir: Option<PathBuf>,
+    pub kilo_dir: Option<PathBuf>,
+    pub kilo_legacy_dirs: Vec<PathBuf>,
     pub use_cache: bool,
     pub local_offset: UtcOffset,
 }
@@ -101,6 +103,14 @@ pub(super) fn default_agy_dir() -> Result<PathBuf> {
 
 pub(super) fn default_opencode_dir() -> Result<PathBuf> {
     crate::paths::opencode_home()
+}
+
+pub(super) fn default_kilo_dir() -> Result<PathBuf> {
+    crate::paths::kilo_home()
+}
+
+pub(super) fn default_kilo_legacy_dirs() -> Vec<PathBuf> {
+    crate::paths::kilo_legacy_task_roots()
 }
 
 pub(super) fn demo_enabled() -> bool {

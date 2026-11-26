@@ -183,6 +183,7 @@ fn provider_name(provider: Provider) -> &'static str {
         Provider::OpenCode => "opencode",
         Provider::Copilot => "copilot",
         Provider::Grok => "grok",
+        Provider::Kilo => "kilo",
     }
 }
 

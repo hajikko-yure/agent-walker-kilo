@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use time::UtcOffset;
 
 use crate::analyzer::summarize;
-use crate::collector::{agy, claude, codex, copilot, grok, opencode};
+use crate::collector::{agy, claude, codex, copilot, grok, kilo, opencode};
 use crate::model::{AppSummary, Collection};
 use crate::ui;
 
@@ -14,7 +14,8 @@ mod config;
 
 pub use config::{ANALYSIS_WINDOW_DAYS, Args, Command, Config};
 use config::{
-    default_agy_dir, default_claude_dir, default_codex_dir, default_opencode_dir, demo_enabled,
+    default_agy_dir, default_claude_dir, default_codex_dir, default_kilo_dir,
+    default_kilo_legacy_dirs, default_opencode_dir, demo_enabled,
 };
 
 pub fn run(args: &Args) -> Result<()> {
@@ -29,6 +30,8 @@ pub fn run(args: &Args) -> Result<()> {
         copilot_dir: crate::paths::copilot_home().ok(),
         grok_dir: crate::paths::grok_home().ok(),
         opencode_dir: default_opencode_dir().ok(),
+        kilo_dir: default_kilo_dir().ok(),
+        kilo_legacy_dirs: default_kilo_legacy_dirs(),
         use_cache: !args.no_cache,
         local_offset,
     };
@@ -110,7 +113,15 @@ fn load_report_with_collections(
 }
 
 fn collect_all(config: &Config, mtime_floor: Option<SystemTime>) -> Result<Vec<Collection>> {
-    let (codex_result, agy_result, opencode_result, copilot_result, grok_result, claude_collection) =
+    let (
+        codex_result,
+        agy_result,
+        opencode_result,
+        copilot_result,
+        grok_result,
+        kilo_result,
+        claude_collection,
+    ) =
         std::thread::scope(|scope| {
             let codex_handle = scope.spawn(|| {
                 codex::collect(
@@ -140,6 +151,20 @@ fn collect_all(config: &Config, mtime_floor: Option<SystemTime>) -> Result<Vec<C
                     grok::collect(dir, mtime_floor, config.use_cache, config.local_offset)
                 })
             });
+            let kilo_handle = scope.spawn(|| {
+                let has_kilo_db =
+                    std::env::var_os("KILO_DB").is_some_and(|value| !value.is_empty());
+                (config.kilo_dir.is_some() || !config.kilo_legacy_dirs.is_empty() || has_kilo_db)
+                    .then(|| {
+                        kilo::collect(
+                            config.kilo_dir.as_deref(),
+                            &config.kilo_legacy_dirs,
+                            mtime_floor,
+                            config.use_cache,
+                            config.local_offset,
+                        )
+                    })
+            });
             let claude_collection = claude::collect(
                 &config.claude_dir,
                 mtime_floor,
@@ -152,6 +177,7 @@ fn collect_all(config: &Config, mtime_floor: Option<SystemTime>) -> Result<Vec<C
                 opencode_handle.join(),
                 copilot_handle.join(),
                 grok_handle.join(),
+                kilo_handle.join(),
                 claude_collection,
             )
         });
@@ -171,6 +197,9 @@ fn collect_all(config: &Config, mtime_floor: Option<SystemTime>) -> Result<Vec<C
     }
     if let Some(gk) = grok_result.map_err(|_| anyhow!("Grok collector thread panicked"))? {
         collections.push(gk);
+    }
+    if let Some(kl) = kilo_result.map_err(|_| anyhow!("Kilo collector thread panicked"))? {
+        collections.push(kl);
     }
     Ok(collections)
 }

@@ -31,6 +31,7 @@ pub(super) fn provider_color(provider: Provider) -> Color {
         Provider::OpenCode => PURPLE,
         Provider::Copilot => ACCENT,
         Provider::Grok => TEXT,
+        Provider::Kilo => TEAL,
         Provider::Combined => GOLD,
     }
 }

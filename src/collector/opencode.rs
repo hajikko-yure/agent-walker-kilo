@@ -33,7 +33,20 @@ pub fn collect(
     local_offset: UtcOffset,
 ) -> Collection {
     let mut collection = Collection::new(Provider::OpenCode, root.to_path_buf());
+    let paths = db_paths(root);
+    collect_db_paths(&paths, mtime_floor, local_offset, &mut collection);
+    collection.stats.usage_events = collection.usage_events.len();
+    collection.stats.tool_events = collection.tool_events.len();
+    collection.stats.duration_events = collection.duration_events.len();
+    collection
+}
 
+pub(super) fn collect_db_paths(
+    paths: &[PathBuf],
+    mtime_floor: Option<SystemTime>,
+    local_offset: UtcOffset,
+    collection: &mut Collection,
+) {
     let floor_ms = mtime_floor
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
@@ -50,8 +63,8 @@ pub fn collect(
     // corrupt legacy message). A message's tools come from one generation.
     let mut tools_from = HashMap::new();
     let deadline = read_deadline();
-    for db_path in db_paths(root) {
-        let Some(conn) = open_store(&db_path, deadline) else {
+    for db_path in paths {
+        let Some(conn) = open_store(db_path, deadline) else {
             collection.stats.unreadable_files += 1;
             continue;
         };
@@ -60,14 +73,14 @@ pub fn collect(
             &conn,
             floor_ms,
             local_offset,
-            &mut collection,
+            collection,
             &mut seen_messages,
         );
         parse_tool_parts(
             &conn,
             floor_ms,
             local_offset,
-            &mut collection,
+            collection,
             &mut seen_parts,
             &mut tools_from,
         );
@@ -77,25 +90,24 @@ pub fn collect(
             &conn,
             floor_ms,
             local_offset,
-            &mut collection,
+            collection,
             &mut seen_messages,
             &mut tools_from,
         );
     }
-
-    collection.stats.usage_events = collection.usage_events.len();
-    collection.stats.tool_events = collection.tool_events.len();
-    collection.stats.duration_events = collection.duration_events.len();
-    collection
 }
 
 /// Keep path resolution env-free so it stays testable.
 fn db_paths(root: &Path) -> Vec<PathBuf> {
-    resolve_db_paths(root, std::env::var_os("OPENCODE_DB"))
+    resolve_db_paths(root, "opencode", std::env::var_os("OPENCODE_DB"))
 }
 
 /// Skip `:memory:` because another process cannot read it.
-fn resolve_db_paths(root: &Path, override_db: Option<OsString>) -> Vec<PathBuf> {
+pub(super) fn resolve_db_paths(
+    root: &Path,
+    db_prefix: &str,
+    override_db: Option<OsString>,
+) -> Vec<PathBuf> {
     if let Some(db) = override_db {
         if db == *OsStr::new(":memory:") {
             return Vec::new();
@@ -123,11 +135,11 @@ fn resolve_db_paths(root: &Path, override_db: Option<OsString>) -> Vec<PathBuf> 
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("db"));
-            let named_opencode = path
+            let matches_prefix = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("opencode"));
-            is_db && named_opencode && path.is_file()
+                .is_some_and(|name| name.starts_with(db_prefix));
+            is_db && matches_prefix && path.is_file()
         })
         .collect();
     // Deterministic order so files_seen / parse order doesn't depend on the FS.
@@ -272,7 +284,7 @@ mod tests {
         write_db_at(&dir.path().join("opencode.db"));
         write_db_at(&dir.path().join("opencode-beta.db"));
         std::fs::write(dir.path().join("opencode.db-wal"), b"").expect("wal");
-        let paths = resolve_db_paths(dir.path(), None);
+        let paths = resolve_db_paths(dir.path(), "opencode", None);
         assert_eq!(
             paths,
             vec![
@@ -288,7 +300,11 @@ mod tests {
         let custom = dir.path().join("custom.db");
         write_db_at(&custom);
         write_db_at(&dir.path().join("opencode.db"));
-        let paths = resolve_db_paths(dir.path(), Some(custom.clone().into_os_string()));
+        let paths = resolve_db_paths(
+            dir.path(),
+            "opencode",
+            Some(custom.clone().into_os_string()),
+        );
         assert_eq!(paths, vec![custom]);
     }
 
@@ -296,14 +312,18 @@ mod tests {
     fn resolve_db_paths_memory_override_is_skipped() {
         let dir = TempDir::new().expect("tempdir");
         write_db_at(&dir.path().join("opencode.db"));
-        let paths = resolve_db_paths(dir.path(), Some(OsString::from(":memory:")));
+        let paths = resolve_db_paths(dir.path(), "opencode", Some(OsString::from(":memory:")));
         assert_eq!(paths, Vec::<PathBuf>::new());
     }
 
     #[test]
     fn resolve_db_paths_missing_override_is_absent() {
         let dir = TempDir::new().expect("tempdir");
-        let paths = resolve_db_paths(dir.path(), Some(OsString::from("/no/such/file.db")));
+        let paths = resolve_db_paths(
+            dir.path(),
+            "opencode",
+            Some(OsString::from("/no/such/file.db")),
+        );
         assert_eq!(paths, Vec::<PathBuf>::new());
     }
 

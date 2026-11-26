@@ -3,6 +3,7 @@ pub mod claude;
 pub mod codex;
 pub mod copilot;
 pub mod grok;
+pub mod kilo;
 pub mod opencode;
 
 mod cache;

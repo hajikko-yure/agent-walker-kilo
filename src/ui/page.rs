@@ -381,6 +381,8 @@ mod tests {
             copilot_dir: None,
             grok_dir: None,
             opencode_dir: None,
+            kilo_dir: None,
+            kilo_legacy_dirs: Vec::new(),
             use_cache: false,
             local_offset: time::UtcOffset::UTC,
         };

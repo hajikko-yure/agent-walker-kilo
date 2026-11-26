@@ -51,9 +51,9 @@ bunx agent-walker
 
 ## 対応エージェント
 
-Claude Code / Codex CLI / OpenCode / GitHub Copilot CLI / Grok Build / Antigravity。全部自動検出です。
+Claude Code / Codex CLI / OpenCode / GitHub Copilot CLI / Grok Build / Antigravity / Kilo Code。全部自動検出です。
 
-エージェントごとに、何をどう読んでいるかのドキュメントがあります: [Claude Code](docs/claude.md) / [Codex](docs/codex.md) / [OpenCode](docs/opencode.md) / [Copilot](docs/copilot.md) / [Grok](docs/grok.md) / [Antigravity](docs/agy.md)
+エージェントごとに、何をどう読んでいるかのドキュメントがあります: [Claude Code](docs/claude.md) / [Codex](docs/codex.md) / [OpenCode](docs/opencode.md) / [Copilot](docs/copilot.md) / [Grok](docs/grok.md) / [Antigravity](docs/agy.md) / [Kilo Code](docs/kilo.md)
 
 ## プライバシー
 

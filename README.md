@@ -51,9 +51,9 @@ Your rank and animal change with token volume. The colour changes with the hours
 
 ## Supported agents
 
-Claude Code / Codex CLI / OpenCode / GitHub Copilot CLI / Grok Build / Antigravity. All auto-detected.
+Claude Code / Codex CLI / OpenCode / GitHub Copilot CLI / Grok Build / Antigravity / Kilo Code. All auto-detected.
 
-Each one has a page on what is read and how: [Claude Code](docs/claude.md) / [Codex](docs/codex.md) / [OpenCode](docs/opencode.md) / [Copilot](docs/copilot.md) / [Grok](docs/grok.md) / [Antigravity](docs/agy.md)
+Each one has a page on what is read and how: [Claude Code](docs/claude.md) / [Codex](docs/codex.md) / [OpenCode](docs/opencode.md) / [Copilot](docs/copilot.md) / [Grok](docs/grok.md) / [Antigravity](docs/agy.md) / [Kilo Code](docs/kilo.md)
 
 ## Privacy
 
