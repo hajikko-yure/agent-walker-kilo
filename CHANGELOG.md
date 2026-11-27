@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
+## [0.23.1] - 2026-11-28
+
+### Fixed
+
+- Kilo Code / OpenRouter model names (including `kilo-auto/*`, `nvidia/*`,
+  `minimax/*`, `stealth/*` and nested router prefixes) now display under
+  their model labels instead of collapsing to `Other`.
+- OpenCode and Kilo SQLite collectors now look up tool parts by indexed
+  `message_id` for the active window, avoiding full-table scans that timed
+  out and dropped tools on large stores.
+- Legacy Kilo Code task discovery now also checks `Antigravity IDE`.
+
 ## [0.23.0] - 2026-11-27
 
 ### Added
