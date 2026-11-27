@@ -35,10 +35,12 @@ jobs:
     # Release also runs (plan-only, successfully) on pull_request — only tag
     # pushes from this repo may tweet
     if: >-
+      github.repository == 'miiiiiiich/agent-walker' && (
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
+      )
     steps:
       # pinned to the default branch on every trigger: this job holds
       # the X credentials, and neither tag-controlled nor

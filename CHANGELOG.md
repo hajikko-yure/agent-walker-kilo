@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
+## [0.23.0] - 2026-11-27
+
+### Added
+
+- Kilo Code support: reads both the SQLite store (`kilo.db` / `kilo-*.db`,
+  overridable with `KILO_HOME` / `KILO_DB`) and legacy extension / CLI task
+  stores (`ui_messages.json`, overridable with `KILO_STORAGE_DIR`) into one
+  auto-detected `Kilo` tab. See `docs/kilo.md`.
+
 ## [0.22.2] - 2026-11-24
 
 ### Changed

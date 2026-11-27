@@ -2,7 +2,7 @@ import re
 import sys
 from pathlib import Path
 
-REPO = "miiiiiiich/agent-walker"
+REPO = "hajikko-yure/agent-walker-kilo"
 CHANGELOG = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
 CARGO_TOML = Path(__file__).resolve().parents[1] / "Cargo.toml"
 

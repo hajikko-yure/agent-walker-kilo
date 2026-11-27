@@ -27,6 +27,7 @@ permissions: {}
 
 jobs:
   publish:
+    if: github.repository == 'miiiiiiich/agent-walker'
     runs-on: ubuntu-latest
     environment: release
     permissions:

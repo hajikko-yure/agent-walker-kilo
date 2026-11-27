@@ -1,12 +1,12 @@
 [package]
 name = "agent-walker"
-version = "0.22.2"
+version = "0.23.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Local AI coding-agent usage dashboard — tokens, cost, projects, autonomy."
 license = "MIT OR Apache-2.0"
-homepage = "https://github.com/miiiiiiich/agent-walker"
-repository = "https://github.com/miiiiiiich/agent-walker"
+homepage = "https://github.com/hajikko-yure/agent-walker-kilo"
+repository = "https://github.com/hajikko-yure/agent-walker-kilo"
 readme = "README.md"
 keywords = ["cli", "tui", "claude", "codex", "usage"]
 categories = ["command-line-utilities", "development-tools"]
