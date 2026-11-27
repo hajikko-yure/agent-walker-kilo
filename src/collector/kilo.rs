@@ -13,6 +13,7 @@ pub fn collect(
     db_root: Option<&Path>,
     legacy_task_roots: &[PathBuf],
     mtime_floor: Option<SystemTime>,
+    tool_floor: Option<SystemTime>,
     use_cache: bool,
     local_offset: UtcOffset,
 ) -> Collection {
@@ -21,6 +22,7 @@ pub fn collect(
         std::env::var_os("KILO_DB"),
         legacy_task_roots,
         mtime_floor,
+        tool_floor,
         use_cache,
         local_offset,
     )
@@ -31,6 +33,7 @@ fn collect_with_db_override(
     override_db: Option<OsString>,
     legacy_task_roots: &[PathBuf],
     mtime_floor: Option<SystemTime>,
+    tool_floor: Option<SystemTime>,
     use_cache: bool,
     local_offset: UtcOffset,
 ) -> Collection {
@@ -58,7 +61,13 @@ fn collect_with_db_override(
     let mut collection = Collection::new(Provider::Kilo, root);
 
     if !db_paths.is_empty() {
-        opencode::collect_db_paths(&db_paths, mtime_floor, local_offset, &mut collection);
+        opencode::collect_db_paths(
+            &db_paths,
+            mtime_floor,
+            tool_floor,
+            local_offset,
+            &mut collection,
+        );
     }
 
     legacy_tasks::collect_into(
@@ -110,8 +119,15 @@ mod tests {
         write_kilo_v2_db(&dir.path().join("kilo-dev.db"), "m2", 200);
         std::fs::write(dir.path().join("opencode.db"), b"").expect("unrelated db");
 
-        let collection =
-            collect_with_db_override(Some(dir.path()), None, &[], None, false, UtcOffset::UTC);
+        let collection = collect_with_db_override(
+            Some(dir.path()),
+            None,
+            &[],
+            None,
+            None,
+            false,
+            UtcOffset::UTC,
+        );
         assert_eq!(collection.provider, Provider::Kilo);
         assert_eq!(collection.stats.files_seen, 2);
         assert_eq!(collection.usage_events.len(), 2);
@@ -124,6 +140,7 @@ mod tests {
             Some(dir.path()),
             Some(custom.into_os_string()),
             &[],
+            None,
             None,
             false,
             UtcOffset::UTC,
@@ -154,6 +171,7 @@ mod tests {
             None,
             &[tasks_dir],
             None,
+            None,
             false,
             UtcOffset::UTC,
         );
@@ -172,6 +190,7 @@ mod tests {
             Some(OsString::new()),
             &[],
             None,
+            None,
             false,
             UtcOffset::UTC,
         );
@@ -185,11 +204,63 @@ mod tests {
             Some(custom.into_os_string()),
             &[],
             None,
+            None,
             false,
             UtcOffset::UTC,
         );
         assert_eq!(no_root.stats.files_seen, 1);
         assert_eq!(no_root.usage_events.len(), 1);
         assert_eq!(no_root.usage_events[0].usage.input_tokens, 250);
+    }
+
+    #[test]
+    fn legacy_tool_floor_skips_older_message_parts() {
+        let dir = TempDir::new().expect("tempdir");
+        let db = dir.path().join("kilo.db");
+        let conn = Connection::open(&db).expect("open kilo db");
+        conn.execute_batch(
+            "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+             CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);",
+        )
+        .expect("create schema");
+        conn.execute(
+            "INSERT INTO message VALUES ('m_old', 's1', 1781000000000, 1781000000000, ?1)",
+            [r#"{"role":"assistant","modelID":"openai/gpt-4.1","tokens":{"input":10,"output":5},"time":{"created":1781000000000}}"#],
+        )
+        .expect("insert old message");
+        conn.execute(
+            "INSERT INTO message VALUES ('m_new', 's1', 1782000000000, 1782000000000, ?1)",
+            [r#"{"role":"assistant","modelID":"openai/gpt-4.1","tokens":{"input":20,"output":5},"time":{"created":1782000000000}}"#],
+        )
+        .expect("insert new message");
+        conn.execute(
+            "INSERT INTO part VALUES ('p_old', 'm_old', 's1', 1781000000500, 1781000000500, ?1)",
+            [r#"{"type":"tool","tool":"bash","state":{"time":{"start":1781000000500}}}"#],
+        )
+        .expect("insert old part");
+        conn.execute(
+            "INSERT INTO part VALUES ('p_new', 'm_new', 's1', 1782000000500, 1782000000500, ?1)",
+            [r#"{"type":"tool","tool":"read","state":{"time":{"start":1782000000500}}}"#],
+        )
+        .expect("insert new part");
+        drop(conn);
+
+        #[allow(clippy::duration_suboptimal_units)]
+        let mtime_floor =
+            std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_780_500_000_000);
+        #[allow(clippy::duration_suboptimal_units)]
+        let tool_floor =
+            std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_781_500_000_000);
+        let collection = collect(
+            Some(dir.path()),
+            &[],
+            Some(mtime_floor),
+            Some(tool_floor),
+            false,
+            UtcOffset::UTC,
+        );
+        assert_eq!(collection.usage_events.len(), 2);
+        assert_eq!(collection.tool_events.len(), 1);
+        assert_eq!(collection.tool_events[0].tool_name, "read");
     }
 }

@@ -26,15 +26,32 @@ mod fixtures;
 use legacy::{parse_messages, parse_tool_parts};
 use v2::parse_session_messages;
 
+#[cfg(test)]
 pub fn collect(
     root: &Path,
     mtime_floor: Option<SystemTime>,
+    use_cache: bool,
+    local_offset: UtcOffset,
+) -> Collection {
+    collect_with_tool_floor(root, mtime_floor, mtime_floor, use_cache, local_offset)
+}
+
+pub fn collect_with_tool_floor(
+    root: &Path,
+    mtime_floor: Option<SystemTime>,
+    tool_floor: Option<SystemTime>,
     _use_cache: bool,
     local_offset: UtcOffset,
 ) -> Collection {
     let mut collection = Collection::new(Provider::OpenCode, root.to_path_buf());
     let paths = db_paths(root);
-    collect_db_paths(&paths, mtime_floor, local_offset, &mut collection);
+    collect_db_paths(
+        &paths,
+        mtime_floor,
+        tool_floor,
+        local_offset,
+        &mut collection,
+    );
     collection.stats.usage_events = collection.usage_events.len();
     collection.stats.tool_events = collection.tool_events.len();
     collection.stats.duration_events = collection.duration_events.len();
@@ -44,13 +61,17 @@ pub fn collect(
 pub(super) fn collect_db_paths(
     paths: &[PathBuf],
     mtime_floor: Option<SystemTime>,
+    tool_floor: Option<SystemTime>,
     local_offset: UtcOffset,
     collection: &mut Collection,
 ) {
-    let floor_ms = mtime_floor
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-        .unwrap_or(0);
+    let to_ms = |time: Option<SystemTime>| {
+        time.and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+            .unwrap_or(0)
+    };
+    let floor_ms = to_ms(mtime_floor);
+    let tool_floor_ms = to_ms(tool_floor.or(mtime_floor));
 
     // Across multiple DB files (e.g. a default store plus a channel store, or a
     // copy left over from a migration) the same row can appear twice; dedupe by
@@ -69,16 +90,18 @@ pub(super) fn collect_db_paths(
             continue;
         };
         collection.stats.files_seen += 1;
-        parse_messages(
+        let message_index = parse_messages(
             &conn,
             floor_ms,
+            tool_floor_ms,
             local_offset,
             collection,
             &mut seen_messages,
         );
         parse_tool_parts(
             &conn,
-            floor_ms,
+            tool_floor_ms,
+            &message_index,
             local_offset,
             collection,
             &mut seen_parts,

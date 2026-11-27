@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 pub fn short_model_name(name: &str) -> String {
     sanitize_label(&short_model_name_raw(name))
 }
@@ -43,7 +45,7 @@ fn sanitize_label(label: &str) -> String {
 /// `sanitize_label` collapse it to "Other", which is what keeps an arbitrary
 /// `org/repo` (or a path) from reaching the card. A stale list degrades safely: a
 /// new provider's model just shows as "Other" until it's added here.
-fn strip_known_provider_prefix(name: &str) -> &str {
+fn strip_known_provider_prefix(name: &str) -> Cow<'_, str> {
     const PROVIDERS: &[&str] = &[
         "openai",
         "anthropic",
@@ -67,20 +69,79 @@ fn strip_known_provider_prefix(name: &str) -> &str {
         "fireworks",
         "groq",
         "ollama",
+        "kilo",
+        "kilo-auto",
+        "stealth",
+        "nvidia",
+        "minimax",
+        "stepfun",
+        "z-ai",
+        "zhipu",
+        "moonshotai",
+        "moonshot",
+        "xiaomi",
+        "bytedance",
+        "bytedance-seed",
+        "reflection",
+        "inclusionai",
+        "poolside",
+        "dots-studio",
+        "arcee-ai",
+        "allenai",
+        "inception",
+        "amazon",
+        "microsoft",
+        "ai21",
+        "inflection",
+        "baidu",
+        "tencent",
+        "alibaba",
+        "nousresearch",
+        "liquid",
+        "reka",
+        "tngtech",
+        "prime-intellect",
+        "deepcogito",
+        "relace",
+        "morph",
+        "sambanova",
+        "cerebras",
+        "nebius",
+        "novita",
+        "chutes",
+        "hyperbolic",
+        "baseten",
+        "huggingface",
+        "featherless",
     ];
-    if let Some((prefix, rest)) = name.split_once('/')
-        && !rest.is_empty()
-        && PROVIDERS
+    let is_known = |prefix: &str| {
+        PROVIDERS
             .iter()
             .any(|known| known.eq_ignore_ascii_case(prefix))
+    };
+    if let Some((prefix, rest)) = name.split_once('/')
+        && !rest.is_empty()
     {
-        return rest;
+        if prefix.eq_ignore_ascii_case("kilo-auto") && !rest.contains('/') {
+            return Cow::Owned(format!("{prefix}:{rest}"));
+        }
+        if is_known(prefix) {
+            if (prefix.eq_ignore_ascii_case("kilo") || prefix.eq_ignore_ascii_case("openrouter"))
+                && let Some((inner_prefix, inner_rest)) = rest.split_once('/')
+                && !inner_rest.is_empty()
+                && is_known(inner_prefix)
+            {
+                return Cow::Borrowed(inner_rest);
+            }
+            return Cow::Borrowed(rest);
+        }
     }
-    name
+    Cow::Borrowed(name)
 }
 
 fn short_model_name_raw(name: &str) -> String {
-    let name = strip_known_provider_prefix(name);
+    let stripped = strip_known_provider_prefix(name);
+    let name = stripped.as_ref();
     let lower = name.to_ascii_lowercase();
     let family = if lower.contains("opus") {
         "Opus"

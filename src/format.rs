@@ -190,5 +190,19 @@ mod tests {
         // a `org/repo` (or path) can't smuggle a repo name onto the card.
         assert_eq!(short_model_name("myorg/secret-repo"), "Other");
         assert_eq!(short_model_name("openai/secret/repo"), "Other");
+        assert_eq!(
+            short_model_name("nvidia/nemotron-3.5-lightning:free"),
+            "nemotron-3.5-lightning:f"
+        );
+        assert_eq!(
+            short_model_name("minimax/minimax-m3.1-flash:free"),
+            "minimax-m3.1-flash:free"
+        );
+        assert_eq!(short_model_name("kilo-auto/free"), "kilo-auto:free");
+        assert_eq!(short_model_name("kilo-auto/a/b"), "Other");
+        assert_eq!(
+            short_model_name("kilo/anthropic/claude-opus-4-8"),
+            "Opus 4.8"
+        );
     }
 }

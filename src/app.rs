@@ -112,7 +112,11 @@ fn load_report_with_collections(
     load_report_inner(config, days, pricing_refresh)
 }
 
-fn collect_all(config: &Config, mtime_floor: Option<SystemTime>) -> Result<Vec<Collection>> {
+fn collect_all(
+    config: &Config,
+    mtime_floor: Option<SystemTime>,
+    tool_floor: Option<SystemTime>,
+) -> Result<Vec<Collection>> {
     let (
         codex_result,
         agy_result,
@@ -138,7 +142,13 @@ fn collect_all(config: &Config, mtime_floor: Option<SystemTime>) -> Result<Vec<C
             });
             let opencode_handle = scope.spawn(|| {
                 config.opencode_dir.as_ref().map(|dir| {
-                    opencode::collect(dir, mtime_floor, config.use_cache, config.local_offset)
+                    opencode::collect_with_tool_floor(
+                        dir,
+                        mtime_floor,
+                        tool_floor,
+                        config.use_cache,
+                        config.local_offset,
+                    )
                 })
             });
             let copilot_handle = scope.spawn(|| {
@@ -160,6 +170,7 @@ fn collect_all(config: &Config, mtime_floor: Option<SystemTime>) -> Result<Vec<C
                             config.kilo_dir.as_deref(),
                             &config.kilo_legacy_dirs,
                             mtime_floor,
+                            tool_floor,
                             config.use_cache,
                             config.local_offset,
                         )
@@ -271,11 +282,13 @@ fn load_report_inner(
 
     let mtime_floor =
         SystemTime::now().checked_sub(StdDuration::from_secs(history_days(days) * 86_400));
+    let tool_floor =
+        SystemTime::now().checked_sub(StdDuration::from_secs((u64::from(days) + 2) * 86_400));
 
     if config.use_cache {
         crate::collector::sweep_cache_dir();
     }
-    let collections = collect_all(config, mtime_floor)?;
+    let collections = collect_all(config, mtime_floor, tool_floor)?;
     // Join the pricing refresh so every summary below prices the same way.
     let _ = pricing_refresh.join();
 

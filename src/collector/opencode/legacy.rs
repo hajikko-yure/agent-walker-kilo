@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params, params_from_iter};
 use serde_json::Value;
 use time::UtcOffset;
 
@@ -12,42 +12,65 @@ use crate::model::{Collection, DurationEvent, SessionTouch, SourceKind, ToolEven
 
 use super::{Generation, ms_to_offset, token_usage};
 
+pub(super) struct MessageIndex {
+    pub(super) has_messages: bool,
+    pub(super) tool_message_ids: Vec<String>,
+}
+
 pub(super) fn parse_messages(
     conn: &Store,
     floor_ms: i64,
+    tool_floor_ms: i64,
     local_offset: UtcOffset,
     collection: &mut Collection,
     seen: &mut HashSet<String>,
-) {
+) -> MessageIndex {
     if !conn.has_table("message", &["id", "session_id", "time_created", "data"]) {
-        return;
+        return MessageIndex {
+            has_messages: false,
+            tool_message_ids: Vec::new(),
+        };
     }
+    let has_messages = conn
+        .query_row("SELECT 1 FROM message LIMIT 1", [], |_| Ok(()))
+        .optional()
+        .ok()
+        .flatten()
+        .is_some();
     // Filter on the indexed `time_created` column so SQLite skips out-of-window
     // rows before we ever parse their JSON in Rust.
-    let Ok(mut stmt) =
-        conn.prepare("SELECT id, session_id, data FROM message WHERE time_created >= ?1")
+    let Ok(mut stmt) = conn
+        .prepare("SELECT id, session_id, time_created, data FROM message WHERE time_created >= ?1")
     else {
-        return;
+        return MessageIndex {
+            has_messages,
+            tool_message_ids: Vec::new(),
+        };
     };
     let Ok(rows) = stmt.query_map(params![floor_ms], |row| {
         // `session_id` is NOT NULL in OpenCode's own schema, but a corrupt DB
         // could still carry a NULL — default it rather than dropping the row
         // (and its tokens) as a type-mismatch parse error.
-        conn.charge(row, 3)?;
+        conn.charge(row, 4)?;
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, Option<String>>(1)?
                 .and_then(ident_string)
                 .unwrap_or_default(),
-            row.get::<_, String>(2)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, String>(3)?,
         ))
     }) else {
-        return;
+        return MessageIndex {
+            has_messages,
+            tool_message_ids: Vec::new(),
+        };
     };
 
+    let mut tool_candidates: Vec<(i64, String)> = Vec::new();
     for row in rows {
         collection.stats.lines_seen += 1;
-        let Ok((id, session_id, data)) = row else {
+        let Ok((id, session_id, row_created_ms, data)) = row else {
             // A row-level SQLite error (type mismatch, mid-scan corruption)
             // should surface in the stats, not vanish like `flatten()` would.
             collection.stats.parse_errors += 1;
@@ -56,6 +79,9 @@ pub(super) fn parse_messages(
             }
             continue;
         };
+        if row_created_ms >= tool_floor_ms {
+            tool_candidates.push((row_created_ms, id.clone()));
+        }
         if seen.contains(&id) {
             continue;
         }
@@ -78,59 +104,73 @@ pub(super) fn parse_messages(
             session_id: session_id.clone(),
         });
 
-        if value.get("role").and_then(Value::as_str) != Some("assistant") {
-            continue;
+        if value.get("role").and_then(Value::as_str) == Some("assistant") {
+            push_assistant_events(&value, created_ms, timestamp, session_id, collection);
         }
+    }
+    tool_candidates.sort_by_key(|left| std::cmp::Reverse(left.0));
+    MessageIndex {
+        has_messages,
+        tool_message_ids: tool_candidates.into_iter().map(|(_, id)| id).collect(),
+    }
+}
 
-        let usage = token_usage(&value);
-        // An aborted or failed turn leaves an assistant row with no tokens;
-        // counted, it padded the call count the way Claude and Codex never do.
-        if usage.token_volume() > 0 {
-            collection.usage_events.push(UsageEvent {
-                timestamp: Some(timestamp),
-                session_id: Some(session_id.clone()),
-                model: value
-                    .get("modelID")
-                    .and_then(Value::as_str)
-                    .and_then(ident)
-                    .map(ToOwned::to_owned),
-                source_kind: SourceKind::Main,
-                attribution_agent: None,
-                attribution_skill: None,
-                project: value
-                    .pointer("/path/cwd")
-                    .and_then(Value::as_str)
-                    .and_then(project_from_cwd),
-                // OpenCode records a per-message cost, but like every provider we
-                // price from LiteLLM for consistency (see docs/opencode).
-                usage,
-                granularity: crate::model::UsageGranularity::Call,
-                billing: crate::model::Billing::default(),
-            });
-        }
+fn push_assistant_events(
+    value: &Value,
+    created_ms: i64,
+    timestamp: time::OffsetDateTime,
+    session_id: String,
+    collection: &mut Collection,
+) {
+    let usage = token_usage(value);
+    // An aborted or failed turn leaves an assistant row with no tokens;
+    // counted, it padded the call count the way Claude and Codex never do.
+    if usage.token_volume() > 0 {
+        collection.usage_events.push(UsageEvent {
+            timestamp: Some(timestamp),
+            session_id: Some(session_id.clone()),
+            model: value
+                .get("modelID")
+                .and_then(Value::as_str)
+                .and_then(ident)
+                .map(ToOwned::to_owned),
+            source_kind: SourceKind::Main,
+            attribution_agent: None,
+            attribution_skill: None,
+            project: value
+                .pointer("/path/cwd")
+                .and_then(Value::as_str)
+                .and_then(project_from_cwd),
+            // OpenCode records a per-message cost, but like every provider we
+            // price from LiteLLM for consistency (see docs/opencode).
+            usage,
+            granularity: crate::model::UsageGranularity::Call,
+            billing: crate::model::Billing::default(),
+        });
+    }
 
-        if let Some(completed_ms) = value.pointer("/time/completed").and_then(Value::as_i64) {
-            collection.duration_events.push(DurationEvent {
-                timestamp: Some(timestamp),
-                session_id: Some(session_id),
-                // `time.completed` is untrusted; saturating_sub avoids an
-                // overflow panic, and a clock that ran backwards (completed <
-                // created) falls to 0 rather than a garbage duration.
-                duration_ms: u64::try_from(completed_ms.saturating_sub(created_ms)).unwrap_or(0),
-                human_wait_ms: 0,
-                model_ms: None,
-                status: value
-                    .get("finish")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned),
-            });
-        }
+    if let Some(completed_ms) = value.pointer("/time/completed").and_then(Value::as_i64) {
+        collection.duration_events.push(DurationEvent {
+            timestamp: Some(timestamp),
+            session_id: Some(session_id),
+            // `time.completed` is untrusted; saturating_sub avoids an
+            // overflow panic, and a clock that ran backwards (completed <
+            // created) falls to 0 rather than a garbage duration.
+            duration_ms: u64::try_from(completed_ms.saturating_sub(created_ms)).unwrap_or(0),
+            human_wait_ms: 0,
+            model_ms: None,
+            status: value
+                .get("finish")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned),
+        });
     }
 }
 
 pub(super) fn parse_tool_parts(
     conn: &Store,
-    floor_ms: i64,
+    tool_floor_ms: i64,
+    message_index: &MessageIndex,
     local_offset: UtcOffset,
     collection: &mut Collection,
     seen: &mut HashSet<String>,
@@ -142,19 +182,45 @@ pub(super) fn parse_tool_parts(
     ) {
         return;
     }
-    // Filter only on the indexed `time_created` integer column in SQL, and do the
-    // `type == "tool"` check in Rust. Putting `json_extract` in the WHERE clause
-    // makes a single malformed `data` row raise "malformed JSON" and abort the
-    // whole result set, losing every later tool call in this DB.
+    if message_index.has_messages {
+        for chunk in message_index.tool_message_ids.chunks(200) {
+            if conn.spent() {
+                break;
+            }
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!(
+                "SELECT id, message_id, session_id, time_created, data FROM part \
+                 WHERE message_id IN ({placeholders})"
+            );
+            let Ok(mut stmt) = conn.prepare(&sql) else {
+                continue;
+            };
+            let Ok(rows) = stmt.query_map(params_from_iter(chunk.iter()), |row| {
+                conn.charge(row, 5)?;
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?
+                        .and_then(ident_string)
+                        .unwrap_or_default(),
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            }) else {
+                continue;
+            };
+            read_part_rows(conn, rows, local_offset, collection, seen, tools_from);
+        }
+        return;
+    }
+
+    // Fallback for stores with standalone `part` rows and an empty `message` table.
     let Ok(mut stmt) = conn.prepare(
         "SELECT id, message_id, session_id, time_created, data FROM part WHERE time_created >= ?1",
     ) else {
         return;
     };
-    let Ok(rows) = stmt.query_map(params![floor_ms], |row| {
-        // `session_id` is NOT NULL in OpenCode's own schema, but a corrupt DB
-        // could still carry a NULL — default it rather than dropping the row as
-        // a type-mismatch parse error.
+    let Ok(rows) = stmt.query_map(params![tool_floor_ms], |row| {
         conn.charge(row, 5)?;
         Ok((
             row.get::<_, String>(0)?,
@@ -168,7 +234,21 @@ pub(super) fn parse_tool_parts(
     }) else {
         return;
     };
+    read_part_rows(conn, rows, local_offset, collection, seen, tools_from);
+}
 
+type PartRow = (String, Option<String>, String, i64, String);
+
+fn read_part_rows<'a, I>(
+    conn: &Store,
+    rows: I,
+    local_offset: UtcOffset,
+    collection: &mut Collection,
+    seen: &mut HashSet<String>,
+    tools_from: &mut HashMap<String, Generation>,
+) where
+    I: Iterator<Item = rusqlite::Result<PartRow>> + 'a,
+{
     for row in rows {
         collection.stats.lines_seen += 1;
         let Ok((id, message_id, session_id, time_created, data)) = row else {
@@ -196,9 +276,6 @@ pub(super) fn parse_tool_parts(
         if !seen.insert(id) {
             continue;
         }
-        // Prefer the tool's own start time; fall back to the row's `time_created`
-        // so a tool without a recorded start isn't dropped by the analyzer for
-        // lacking a timestamp.
         let start_ms = value
             .pointer("/state/time/start")
             .and_then(Value::as_i64)

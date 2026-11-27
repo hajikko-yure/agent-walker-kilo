@@ -85,6 +85,7 @@ fn resolve_kilo_legacy_task_roots(
         "Windsurf",
         "VSCodium",
         "Antigravity",
+        "Antigravity IDE",
         "Kiro",
         "Trae",
         "Positron",
